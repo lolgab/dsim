@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.platform }}, JDK ${{ matrix.java }}, Scala ${{ matrix.scala }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [JVM]
+        java: [17, 21, 25]
+        scala: [3.9.0]
+        include:
+          - { platform: JVM, java: 21, scala: 3.10.1 }
+          - { platform: JS, java: 21, scala: 3.9.0 }
+          - { platform: JS, java: 21, scala: 3.10.1 }
+          - { platform: Native, java: 21, scala: 3.9.0 }
+          - { platform: Native, java: 21, scala: 3.10.1 }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - if: matrix.platform == 'JS'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: matrix.platform == 'Native'
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Test
+        run: sbt --server --batch -v "++${{ matrix.scala }}; core${{ matrix.platform }}/testFull"
+
+  checks:
+    name: Formatting, binary compatibility, packaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - run: sbt --server --batch -v "scalafmtCheckAll; scalafmtSbtCheck"
+      - run: sbt --server --batch -v mimaReportBinaryIssues
+      - run: sbt --server --batch -v publishLocal
